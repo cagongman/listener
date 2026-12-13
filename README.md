@@ -39,7 +39,9 @@ python -m listener
 1. 트레이 아이콘이 회색(모델 로딩)에서 초록(대기)으로 바뀌면 준비 완료
 2. 텍스트를 입력할 곳에 커서를 두고 `Ctrl+Alt+M` → 비프음과 함께 녹음 시작 (아이콘 빨강)
 3. 다시 `Ctrl+Alt+M` → 녹음 종료, 인식 중 (아이콘 노랑). 단축키를 누르고 있으면 한 번만 동작하며, 녹음이 2분에 도달하면 자동으로 종료되고 인식을 시작합니다.
-4. 인식된 텍스트가 커서 위치에 붙여넣기됨. 기존 클립보드 내용은 복원됨
+4. 녹음 시작 때의 창이 활성 상태이면 텍스트가 현재 커서 위치에 입력됩니다. 창이 바뀌면 입력을 건너뜁니다.
+
+기존 텍스트 클립보드는 붙여넣기 뒤 복원됩니다. 그사이 새로 복사한 내용은 그대로 유지합니다. 클립보드에 이미지, 파일 또는 서식 있는 데이터가 있으면 클립보드를 사용하지 않고 텍스트를 직접 입력합니다.
 
 Windows와 macOS 모두 녹음 시작·종료 시 Kenney의 짧은 상승음·하강음을 재생합니다. 효과음과 CC0 라이선스는 `listener/assets/sounds/`에 보관하며 Git 저장소와 PyInstaller 빌드에 함께 포함합니다.
 
@@ -104,7 +106,7 @@ python build.py
 `dist/Listener/Listener.exe` 가 생성됩니다 (폴더 약 2.2GB, CUDA 런타임 포함). `dist/Listener` 폴더째로 복사해서 사용하세요.
 
 - 설정: exe 옆의 `config.json`
-- 로그: exe 옆의 `listener.log` (콘솔 창 없음)
+- 로그: exe 옆의 `listener.log` (1 MiB마다 순환, 이전 로그 최대 3개 보관, 인식 전문 미포함)
 - Whisper 모델은 exe에 포함되지 않음 → 위 "모델 저장 위치" 참고
 - 빌드 정의: `listener.spec`, 진입점: `run.py`
 
@@ -162,7 +164,7 @@ listener/
   tccutil reset Accessibility com.cagongman.listener
   tccutil reset ListenEvent com.cagongman.listener
   ```
-- **macOS: 인식은 되는데 붙여넣기가 안 됨**: 손쉬운 사용 권한이 없는 경우입니다. 로그에 `Transcribed` 줄이 있는데 텍스트가 안 들어오면 이 경우입니다.
+- **macOS: 인식은 되는데 붙여넣기가 안 됨**: 손쉬운 사용 권한과 녹음 시작 때의 창이 활성 상태인지 확인하세요. 로그의 `outcome=input_skipped`는 입력을 건너뛴 경우입니다.
 - **macOS: 녹음이 무음 / 인식 결과가 빔**: 마이크 권한을 확인하세요.
 - **macOS: `There is no Stream(gpu, 1) in current thread`**: MLX 호출이 여러 스레드에서 실행된 경우입니다. `transcriber.py` 는 모든 MLX 호출을 전용 워커 스레드 하나에서 실행합니다. 이 구조를 바꾸지 마세요.
 - **macOS: 앱이 두 번 실행됨 / 종료 후 다시 안 열림**: `run.py` 의 `multiprocessing.freeze_support()` 가 빠지면 빌드 앱의 자식 프로세스가 앱 전체를 다시 실행합니다. 남은 프로세스는 `pkill -9 -f MacOS/Listener` 로 정리하세요.
