@@ -1,6 +1,6 @@
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -46,6 +46,7 @@ class RecordingAppTests(unittest.TestCase):
         self.app._recording_timer = None
         self.app._recording_number = 0
         self.app._closing = False
+        self.enterContext(patch('listener.app.capture_paste_target'))
         self.timer_factory = self.enterContext(patch("listener.app.threading.Timer"))
         self.app.recorder = Mock()
         self.app.icon = Mock(HAS_NOTIFICATION=True)
@@ -88,6 +89,37 @@ class RecordingAppTests(unittest.TestCase):
         worker.assert_any_call(
             target=self.app._process, args=(self.app.recorder.stop.return_value,), daemon=True,
         )
+
+
+    def test_manual_and_automatic_stop_use_the_target_captured_before_the_cue(self):
+        target = (100, 200, 300)
+        for method in ("manual", "timer"):
+            with self.subTest(method=method):
+                capture = Mock(return_value=target)
+                events = Mock()
+                events.attach_mock(capture, "capture")
+                events.attach_mock(self.app._beep, "beep")
+                events.attach_mock(self.app.recorder.start, "start")
+                self.app.cfg = Mock(sample_rate=16000)
+                self.app.transcriber = Mock()
+                self.app.transcriber.transcribe.return_value = "dictation"
+                self.app.recorder.stop.return_value = np.zeros(16000)
+
+                with patch("listener.app.capture_paste_target", capture):
+                    self.app._on_toggle()
+                self.assertEqual(events.mock_calls[:3], [call.capture(), call.beep(True), call.start()])
+
+                with patch("listener.app.threading.Thread") as worker:
+                    if method == "manual":
+                        self.app._on_toggle()
+                    else:
+                        _, on_timeout = self.timer_factory.call_args.args
+                        on_timeout(*self.timer_factory.call_args.kwargs["args"])
+                task = worker.call_args.kwargs
+                with patch("listener.app.paste_text", return_value=True) as paste:
+                    task["target"](*task["args"])
+                paste.assert_called_once_with("dictation", target)
+                self.assertEqual(self.app.state, State.IDLE)
 
     def test_cancelled_timeout_cannot_stop_the_next_recording(self):
         with patch("listener.app.threading.Thread"):
