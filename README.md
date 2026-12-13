@@ -52,7 +52,7 @@ macOS에서는 `Ctrl+Option+M`, 붙여넣기는 `Cmd+V`를 씁니다. 처음 실
 빌드 앱은 손쉬운 사용 권한이 허용될 때까지 기다렸다가 단축키를 자동으로 켭니다(재시작 불필요). 대기 중이면 로그에 `Waiting for Accessibility permission` 이 남습니다. 소스 실행은 권한 허용 후 다시 실행하세요.
 
 트레이 메뉴:
-- **모델**: medium / large-v3 전환, macOS는 large-v3-turbo 추가 (선택은 `config.json`에 저장됨)
+- **모델**: medium / large-v3 전환, macOS는 large-v3-turbo 추가 (전환 성공 시 `config.json`에 저장). 로드에 실패하면 메뉴에서 다시 시도하거나 다른 모델을 선택할 수 있습니다.
 - **마이크**: 입력 장치 선택 (선택은 `config.json`의 `input_device`에 저장됨). 앱 실행 후 연결한 헤드셋은 **목록 새로고침**을 누르면 나타남
 - **종료**
 
@@ -61,14 +61,16 @@ macOS에서는 `Ctrl+Option+M`, 붙여넣기는 `Cmd+V`를 씁니다. 처음 실
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | model | large-v3 | `medium` / `large-v3` / `large-v3-turbo`(macOS 메뉴에만 표시) |
-| device | auto | `auto` / `cuda` / `cpu` / `mlx`. macOS의 `auto`는 mlx(GPU), `cpu`는 faster-whisper(CPU int8) |
+| device | auto | Windows는 `auto` / `cuda` / `cpu`, macOS는 `auto` / `mlx` / `cpu`. macOS의 `auto`는 mlx(GPU)를 사용합니다. |
 | compute_type | float16 | GPU용 연산 정밀도. CPU 폴백 시 자동으로 int8 |
-| language | ko | 인식 언어 (ISO 639-1) |
+| language | ko | 인식 언어 (ISO 639-1). 자동 감지는 `null` |
 | hotkey | ctrl+alt+m | 전역 단축키 ([keyboard](https://github.com/boppreh/keyboard) 표기, macOS는 `cmd`/`option` 도 사용 가능) |
 | beam_size | 5 | 빔 서치 크기. 낮추면 빠르고 정확도 하락. mlx는 greedy만 지원해 무시됨 |
 | vad_filter | true | 무음 구간 제거 |
-| sample_rate | 16000 | 녹음 샘플레이트 (Whisper 입력 규격) |
+| sample_rate | 16000 | 마이크 녹음과 Whisper 입력은 16 kHz로 고정됩니다. |
 | input_device | "" | 입력 장치 이름(일부만 써도 됨, 예: `"Cagongman"`). 비우면 시스템 기본 입력. 장치가 없으면 기본 입력으로 폴백 |
+
+설정 파일의 JSON 형식이나 값이 잘못되면 로그에 원인을 남기고 기본값으로 실행합니다. 시작 시 기존 설정 파일은 그대로 보존됩니다.
 
 ## 모델 저장 위치
 
