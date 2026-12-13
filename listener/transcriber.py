@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .config import WHISPER_SAMPLE_RATE
+
 
 def _register_nvidia_dlls() -> None:
     if sys.platform != "win32":
@@ -50,6 +52,8 @@ class Transcriber:
         self.language = language
         self.beam_size = beam_size
         self.vad_filter = vad_filter
+        if type(sample_rate) is not int or sample_rate != WHISPER_SAMPLE_RATE:
+            raise ValueError(f"Whisper input must be {WHISPER_SAMPLE_RATE} Hz")
         self.sample_rate = sample_rate
         self._model: WhisperModel | None = None
         self._lock = threading.Lock()
