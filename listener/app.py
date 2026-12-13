@@ -4,6 +4,7 @@ import logging
 import sys
 import threading
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -152,13 +153,23 @@ class App:
                 log.info("Hotkey ignored in state %s", self.state.value)
 
     def _process(self, audio) -> None:
+        started = time.monotonic()
+        outcome = "failed"
         try:
             text = self.transcriber.transcribe(audio)
-            log.info("Transcribed (%.1fs audio): %r", audio.size / self.cfg.sample_rate, text)
-            paste_text(text, self._paste_target)
-        except Exception:
-            log.exception("Transcription failed")
+            if not text:
+                outcome = "empty"
+            elif paste_text(text, self._paste_target):
+                outcome = "input_sent"
+            else:
+                outcome = "input_skipped"
+        except Exception as exc:
+            log.warning("Dictation failed (%s)", type(exc).__name__)
         finally:
+            log.info(
+                "Dictation: outcome=%s audio=%.1fs processing=%.2fs",
+                outcome, audio.size / self.cfg.sample_rate, time.monotonic() - started,
+            )
             with self._state_lock:
                 self._set_state(State.IDLE)
 
@@ -240,7 +251,10 @@ class App:
 def main() -> None:
     fmt = "%(asctime)s %(levelname)s %(name)s: %(message)s"
     if getattr(sys, "frozen", False):
-        logging.basicConfig(level=logging.INFO, format=fmt, filename=APP_DIR / "listener.log", encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            APP_DIR / "listener.log", maxBytes=1_048_576, backupCount=3, encoding="utf-8",
+        )
+        logging.basicConfig(level=logging.INFO, format=fmt, handlers=[file_handler])
     else:
         logging.basicConfig(level=logging.INFO, format=fmt)
     for name in ("httpx", "httpx2"):
