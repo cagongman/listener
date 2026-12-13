@@ -31,6 +31,7 @@ SOUND_DIR = Path(__file__).resolve().parent / "assets" / "sounds"
 
 class State(enum.Enum):
     LOADING = "loading"
+    MODEL_ERROR = "model error"
     IDLE = "idle"
     RECORDING = "recording"
     PROCESSING = "processing"
@@ -38,6 +39,7 @@ class State(enum.Enum):
 
 COLORS = {
     State.LOADING: (128, 128, 128),
+    State.MODEL_ERROR: (160, 65, 180),
     State.IDLE: (60, 160, 80),
     State.RECORDING: (220, 50, 50),
     State.PROCESSING: (230, 180, 40),
@@ -73,7 +75,7 @@ class App:
             return pystray.MenuItem(
                 name,
                 lambda: self._switch_model(name),
-                checked=lambda item: self.transcriber.model_name == name,
+                checked=lambda item: self.transcriber.ready and self.transcriber.model_name == name,
                 radio=True,
             )
 
@@ -93,11 +95,23 @@ class App:
             yield pystray.Menu.SEPARATOR
             yield pystray.MenuItem("목록 새로고침", self._rescan_devices)
 
+        model_menu = pystray.Menu(
+            *(model_item(name) for name in AVAILABLE_MODELS),
+            pystray.MenuItem(
+                "현재 모델 다시 로드",
+                lambda: self._switch_model(self.transcriber.model_name),
+                visible=lambda item: self.state == State.MODEL_ERROR,
+            ),
+        )
+
         return pystray.Menu(
             pystray.MenuItem(lambda item: f"상태: {self.state.value} ({self.transcriber.device})", None, enabled=False),
             pystray.MenuItem(f"단축키: {self.cfg.hotkey}", None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("모델", pystray.Menu(*[model_item(m) for m in AVAILABLE_MODELS])),
+            pystray.MenuItem(
+                "모델", model_menu,
+                enabled=lambda item: self.state in (State.IDLE, State.MODEL_ERROR),
+            ),
             pystray.MenuItem("마이크", pystray.Menu(device_menu)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("종료", self._quit),
@@ -162,22 +176,19 @@ class App:
 
     def _switch_model(self, name: str) -> None:
         with self._state_lock:
-            if self.state != State.IDLE or name == self.transcriber.model_name:
+            if self.state not in (State.IDLE, State.MODEL_ERROR):
+                return
+            if self.transcriber.ready and name == self.transcriber.model_name:
                 return
             self._set_state(State.LOADING)
 
-        def work():
-            try:
-                self.transcriber.switch_model(name)
-                self.cfg.model = name
-                save_config(self.cfg)
-            except Exception:
-                log.exception("Model switch failed")
-            finally:
-                with self._state_lock:
-                    self._set_state(State.IDLE)
+        threading.Thread(target=self._load_model, args=(name,), daemon=True).start()
 
-        threading.Thread(target=work, daemon=True).start()
+    def _notify_model_problem(self, message: str) -> None:
+        try:
+            self.icon.notify(message, "Listener")
+        except Exception:
+            log.warning("Could not show model notification", exc_info=True)
 
     def _switch_device(self, name: str) -> None:
         with self._state_lock:
@@ -196,16 +207,33 @@ class App:
             self._devices = input_devices(rescan=True)
         self.icon.update_menu()
 
-    def _load_model(self) -> None:
+    def _load_model(self, name: str | None = None) -> None:
+        message = None
         try:
-            self.transcriber.load()
+            if name is None:
+                self.transcriber.load()
+            else:
+                self.transcriber.switch_model(name)
         except Exception:
-            log.exception("Model load failed")
-            self.icon.notify("모델 로드 실패. 로그를 확인하세요.", "Listener")
-            return
+            log.exception("Could not load model %s", name or self.transcriber.model_name)
+            if self.transcriber.ready:
+                message = "모델 전환에 실패했습니다. 기존 모델로 돌아갔습니다."
+            else:
+                message = "모델 로드 실패. 모델 메뉴에서 다시 시도하거나 다른 모델을 선택하세요."
+        else:
+            log.info("Ready: %s on %s", self.transcriber.model_name, self.transcriber.device)
+
         with self._state_lock:
-            self._set_state(State.IDLE)
-        log.info("Ready: %s on %s", self.transcriber.model_name, self.transcriber.device)
+            if name is not None and message is None and name != self.cfg.model:
+                self.cfg.model = name
+                try:
+                    save_config(self.cfg)
+                except OSError:
+                    log.exception("Could not save model selection")
+                    message = "모델이 전환됐지만 설정 파일에 저장하지 못했습니다."
+            self._set_state(State.IDLE if self.transcriber.ready else State.MODEL_ERROR)
+        if message is not None:
+            self._notify_model_problem(message)
 
     def _quit(self) -> None:
         if self.hotkey:
