@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 from .audio import Recorder, input_devices
 from .config import APP_DIR, AVAILABLE_MODELS, Config, load_config, save_config
 from .hotkey import Hotkey
-from .inject import paste_text
+from .inject import capture_paste_target, paste_text
 from .transcriber import Transcriber
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,7 @@ class App:
         self.state = State.LOADING
         self._state_lock = threading.Lock()
         self._sounds = {}
+        self._paste_target = None
         self.recorder = Recorder(cfg.sample_rate, cfg.input_device)
         self.transcriber = Transcriber(
             cfg.model, cfg.device, cfg.compute_type, cfg.language,
@@ -137,6 +138,7 @@ class App:
         with self._state_lock:
             if self.state == State.IDLE:
                 self._set_state(State.RECORDING)
+                self._paste_target = capture_paste_target()
                 # Beep before opening the mic: a Bluetooth headset switches to its call profile when the
                 # mic opens and drops any sound playing during the switch.
                 self._beep(True)
@@ -153,7 +155,7 @@ class App:
         try:
             text = self.transcriber.transcribe(audio)
             log.info("Transcribed (%.1fs audio): %r", audio.size / self.cfg.sample_rate, text)
-            paste_text(text)
+            paste_text(text, self._paste_target)
         except Exception:
             log.exception("Transcription failed")
         finally:
