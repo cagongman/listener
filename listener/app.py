@@ -136,18 +136,37 @@ class App:
     def _on_toggle(self) -> None:
         with self._state_lock:
             if self.state == State.IDLE:
+                # Play the cue before opening the mic so Bluetooth profile switching doesn't cut it off.
+                try:
+                    self._beep(True)
+                    self.recorder.start()
+                except Exception as error:
+                    self._report_recording_error("시작", error)
+                    return
                 self._set_state(State.RECORDING)
-                # Beep before opening the mic: a Bluetooth headset switches to its call profile when the
-                # mic opens and drops any sound playing during the switch.
-                self._beep(True)
-                self.recorder.start()
             elif self.state == State.RECORDING:
-                audio = self.recorder.stop()
-                self._set_state(State.PROCESSING)
-                threading.Thread(target=self._beep, args=(False,), daemon=True).start()
-                threading.Thread(target=self._process, args=(audio,), daemon=True).start()
+                self._finish_recording()
             else:
                 log.info("Hotkey ignored in state %s", self.state.value)
+
+    def _finish_recording(self) -> None:
+        try:
+            audio = self.recorder.stop()
+        except Exception as error:
+            self._set_state(State.IDLE)
+            self._report_recording_error("종료", error)
+            return
+        self._set_state(State.PROCESSING)
+        threading.Thread(target=self._beep, args=(False,), daemon=True).start()
+        threading.Thread(target=self._process, args=(audio,), daemon=True).start()
+
+    def _report_recording_error(self, action: str, error: Exception) -> None:
+        log.exception("Recording failed (%s)", action)
+        try:
+            if self.icon.HAS_NOTIFICATION:
+                self.icon.notify(f"녹음 {action} 실패: {error}", "Listener")
+        except Exception:
+            log.exception("Could not display the recording error")
 
     def _process(self, audio) -> None:
         try:
@@ -210,8 +229,12 @@ class App:
     def _quit(self) -> None:
         if self.hotkey:
             self.hotkey.remove()
-        if self.recorder.recording:
-            self.recorder.stop()
+        with self._state_lock:
+            if self.recorder.recording:
+                try:
+                    self.recorder.stop()
+                except Exception:
+                    log.exception("Could not stop recording on exit")
         self.icon.stop()
 
     def _start_hotkey(self) -> None:
