@@ -41,8 +41,22 @@ class Recorder:
         except ValueError:  # named device unplugged/renamed: record from the system default instead
             log.warning("Input device %r not found; using system default", self.device)
             stream = self._open(None)
-        stream.start()
+        try:
+            stream.start()
+        except Exception:
+            try:
+                stream.close(ignore_errors=False)
+            except Exception:
+                log.exception("Could not close microphone after a start failure")
+            finally:
+                self._clear_chunks()
+            raise
         self._stream = stream
+
+    def _clear_chunks(self) -> list[np.ndarray]:
+        with self._lock:
+            chunks, self._chunks = self._chunks, []
+        return chunks
 
     def _open(self, device: str | None) -> sd.InputStream:
         return sd.InputStream(
@@ -56,12 +70,14 @@ class Recorder:
     def stop(self) -> np.ndarray:
         if self._stream is None:
             return np.zeros(0, dtype=np.float32)
-        self._stream.stop()
-        self._stream.close()
-        self._stream = None
-        with self._lock:
-            chunks = self._chunks
-            self._chunks = []
+        stream, self._stream = self._stream, None
+        try:
+            try:
+                stream.stop(ignore_errors=False)
+            finally:
+                stream.close(ignore_errors=False)
+        finally:
+            chunks = self._clear_chunks()
         if not chunks:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate(chunks)
