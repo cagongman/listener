@@ -20,14 +20,28 @@ class Hotkey:
     def __init__(self, combo: str, on_toggle: Callable[[], None]):
         self.combo = combo
         self._on_toggle = on_toggle
+        self._dispatch_lock = threading.Lock()
         if sys.platform == "darwin":
             self._hotkey = keyboard.HotKey(keyboard.HotKey.parse(to_pynput(combo)), self._dispatch)
             self._listener = keyboard.Listener(on_press=self._press, on_release=self._release)
             self._listener.start()
         else:
-            # Callback runs off the keyboard hook thread so the hook returns immediately;
-            # suppress must stay False — suppress mode swallows all key input on Windows.
-            self._handle = keyboard.add_hotkey(combo, self._dispatch, suppress=False)
+            # The Windows hook reports repeated key-down events while a key is held.
+            final_step = keyboard.parse_hotkey(combo)[-1]
+            self._windows_keys = {scan_code for key in final_step for scan_code in key}
+            self._windows_held = False
+            # Keep the hotkey non-suppressing so it doesn't intercept normal typing.
+            self._handle = keyboard.add_hotkey(combo, self._windows_press, suppress=False)
+            self._release_handle = keyboard.on_release(self._windows_release)
+
+    def _windows_press(self) -> None:
+        if not self._windows_held:
+            self._windows_held = True
+            self._dispatch()
+
+    def _windows_release(self, event) -> None:
+        if event.scan_code in self._windows_keys:
+            self._windows_held = False
 
     def _canonical(self, key):
         # Match letters by physical key: Option and the Korean IME change the typed char (m -> µ, ㅡ).
@@ -43,13 +57,28 @@ class Hotkey:
         self._hotkey.release(self._canonical(key))
 
     def _dispatch(self) -> None:
-        threading.Thread(target=self._on_toggle, daemon=True).start()
+        if not self._dispatch_lock.acquire(blocking=False):
+            return
+        try:
+            threading.Thread(target=self._run_toggle, daemon=True).start()
+        except Exception:
+            self._dispatch_lock.release()
+            raise
+
+    def _run_toggle(self) -> None:
+        try:
+            self._on_toggle()
+        finally:
+            self._dispatch_lock.release()
 
     def remove(self) -> None:
         if sys.platform == "darwin":
             self._listener.stop()
         else:
-            keyboard.remove_hotkey(self._handle)
+            try:
+                keyboard.remove_hotkey(self._handle)
+            finally:
+                keyboard.unhook(self._release_handle)
 
 
 if __name__ == "__main__":

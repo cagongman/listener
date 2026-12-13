@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 
 # ponytail: fixed wait so the start beep plays before a Bluetooth headset switches profile; raise it if the beep is still cut off.
 START_BEEP_SECONDS = 0.3
+MAX_RECORDING_SECONDS = 120
 SOUND_DIR = Path(__file__).resolve().parent / "assets" / "sounds"
 
 
@@ -58,6 +59,9 @@ class App:
         self.cfg = cfg
         self.state = State.LOADING
         self._state_lock = threading.Lock()
+        self._recording_timer: threading.Timer | None = None
+        self._recording_number = 0
+        self._closing = False
         self._sounds = {}
         self.recorder = Recorder(cfg.sample_rate, cfg.input_device)
         self.transcriber = Transcriber(
@@ -135,6 +139,8 @@ class App:
 
     def _on_toggle(self) -> None:
         with self._state_lock:
+            if self._closing:
+                return
             if self.state == State.IDLE:
                 # Play the cue before opening the mic so Bluetooth profile switching doesn't cut it off.
                 try:
@@ -144,12 +150,32 @@ class App:
                     self._report_recording_error("시작", error)
                     return
                 self._set_state(State.RECORDING)
+                self._start_recording_timer()
             elif self.state == State.RECORDING:
                 self._finish_recording()
             else:
                 log.info("Hotkey ignored in state %s", self.state.value)
 
+    def _start_recording_timer(self) -> None:
+        self._recording_number += 1
+        self._recording_timer = threading.Timer(
+            MAX_RECORDING_SECONDS, self._on_recording_timeout, args=(self._recording_number,),
+        )
+        self._recording_timer.daemon = True
+        self._recording_timer.start()
+
+    def _cancel_recording_timer(self) -> None:
+        if self._recording_timer is not None:
+            self._recording_timer.cancel()
+            self._recording_timer = None
+
+    def _on_recording_timeout(self, recording_number: int) -> None:
+        with self._state_lock:
+            if not self._closing and self.state == State.RECORDING and recording_number == self._recording_number:
+                self._finish_recording()
+
     def _finish_recording(self) -> None:
+        self._cancel_recording_timer()
         try:
             audio = self.recorder.stop()
         except Exception as error:
@@ -227,15 +253,19 @@ class App:
         log.info("Ready: %s on %s", self.transcriber.model_name, self.transcriber.device)
 
     def _quit(self) -> None:
-        if self.hotkey:
-            self.hotkey.remove()
         with self._state_lock:
+            self._closing = True
+            self._cancel_recording_timer()
             if self.recorder.recording:
                 try:
                     self.recorder.stop()
                 except Exception:
                     log.exception("Could not stop recording on exit")
-        self.icon.stop()
+        try:
+            if self.hotkey:
+                self.hotkey.remove()
+        finally:
+            self.icon.stop()
 
     def _start_hotkey(self) -> None:
         if sys.platform == "darwin":
